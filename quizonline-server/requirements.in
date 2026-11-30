@@ -20,9 +20,9 @@ pytest==9.2.0
 pytest-django==4.14.0
 requests==2.34.2
 ruff==0.17.6
-reportlab==5.1.0
+reportlab==5.1.2
 pillow==13.0.0  # via reportlab; pinned so prod upgrades it (pip -r never bumps an unpinned transitive)
-sentry-sdk>=3.0.0,<4  # 3.0 dropped the django/celery extras (no-ops)
+sentry-sdk>=3.0.1,<4  # 3.0 dropped the django/celery extras (no-ops)
 nh3==0.3.8
 user-agents==2.2.0
 geoip2==5.4.0
