@@ -44,7 +44,7 @@
     "@openng/optimus-ui-themes": "^2.2.1",
     "@sentry/angular": "^11.25.0",
     "@types/leaflet": "^1.9.23",
-    "chart.js": "^4.6.2",
+    "chart.js": "^4.6.3",
     "leaflet": "^1.9.4",
     "quill": "^2.0.3",
     "rxjs": "~7.8.2",
