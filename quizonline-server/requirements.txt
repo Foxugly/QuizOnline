@@ -561,9 +561,9 @@ django-filter==26.2 \
     --hash=sha256:df8f737841d6359df00b84dda9b5ab59067fe60292091f1bdae1e3e6281cedb0 \
     --hash=sha256:fd5cc83995fbe9f5f07fb5dcda16fde0f04de1ecf8ef82628b6c0ec921b751af
     # via -r requirements.in
-django-import-export==4.4.6 \
-    --hash=sha256:b56c22bab6ff192a4cb788492ff15deb0163a603fb19ad2bd7ec9b182b26520e \
-    --hash=sha256:cd847cb7db0cb76dcd5d129263b9a8630062c2f7d849183a7303ee1e1e0f9ab4
+django-import-export==4.4.7 \
+    --hash=sha256:529c4d886c62946da2ff8a7cf5e925c05f91f5ea6b7b1b5a476f3cb0e359edcb \
+    --hash=sha256:c034cb46086a1ae9446489d59c14d7fd92d24b7492e5ca81b39903e04fb09bc4
     # via -r requirements.in
 django-otp==1.8.0 \
     --hash=sha256:03ddda19c90f9e5d4abe11ae0bd58ef1671a05390d8607f92d0c1f3d45c6b723 \

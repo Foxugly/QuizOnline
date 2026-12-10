@@ -6,7 +6,7 @@ django-cors-headers==4.9.0
 django-environ==0.14.0
 django-extensions==4.1
 django-filter==26.2
-django-import-export==4.4.6
+django-import-export==4.4.7
 django-parler==2.4
 django-schema-viewer==0.5.3
 django-otp==1.8.0
