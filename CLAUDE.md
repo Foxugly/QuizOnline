@@ -62,7 +62,7 @@ Monorepo with two main modules:
 
 ## Admin 2FA
 
-`/admin/` requires a TOTP second factor for **every** staff account (django-otp 1.7.5 + qrcode 8.2,
+`/admin/` requires a TOTP second factor for **every** staff account (django-otp 1.8.0 + qrcode 8.2,
 app `quizonline-server/admin_2fa/`, ported from the fleet reference Poker_server). API/JWT users
 (SPA, cookie or body tokens) see nothing of it.
 
