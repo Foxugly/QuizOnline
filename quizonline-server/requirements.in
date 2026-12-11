@@ -9,7 +9,7 @@ django-filter==26.2
 django-import-export==4.4.7
 django-parler==2.4
 django-schema-viewer==0.5.3
-django-otp==1.8.0
+django-otp==1.8.1
 qrcode==8.2
 djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
