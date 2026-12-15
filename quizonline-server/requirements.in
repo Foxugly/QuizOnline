@@ -15,7 +15,7 @@ djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 drf-nested-routers==0.96.0
 drf-spectacular==0.30.0
-PyYAML==6.0.4
+PyYAML==6.0.5
 pytest==9.2.0
 pytest-django==4.14.0
 requests==2.34.2
