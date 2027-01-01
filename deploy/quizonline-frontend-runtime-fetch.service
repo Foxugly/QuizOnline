@@ -36,7 +36,7 @@ NoNewPrivileges=yes
 RestrictSUIDSGID=yes
 
 # §3.10: this oneshot runs as root, so its script must NOT live in the
-# django-writable tree. Installed root:root 0755 at
+# app-writable tree. Installed root:root 0755 at
 # /usr/local/sbin/quizonline-frontend-runtime-fetch.sh by ROOT from the committed
 # git blob (see deploy.yml); deploy/fetch-frontend-runtime-from-ssm.sh is the
 # versioned source, never the execution target.
