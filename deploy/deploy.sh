@@ -77,4 +77,7 @@ fi
 # other apt packages in deploy/README.md bootstrap.
 "$PYTHON" manage.py compilemessages
 
+# pip writes its scripts 755: back to 750/640 (OPERATIONS.md §3.1).
+chmod -R g-w,o-rwx "$REPO_DIR"
+
 echo "=== Code ready: $(git rev-parse --short HEAD) ==="
