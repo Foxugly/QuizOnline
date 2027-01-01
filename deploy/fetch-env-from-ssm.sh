@@ -5,7 +5,7 @@
 # Invoked at boot by quizonline-env-fetch.service. Pulls every
 # parameter under ``$PREFIX`` (default ``/quizonline/prod``) into a
 # fresh ``$OUT_FILE`` (default ``/run/quizonline/.env``), then
-# transfers ownership so the django service user can read it.
+# transfers ownership so the quizonline service user can read it.
 #
 # /run is a tmpfs on systemd systems → the file disappears on
 # reboot (re-fetched on the next boot) and never lands in an EBS
@@ -24,18 +24,22 @@
 #        serve traffic with stale config
 set -euo pipefail
 
+# Always the instance role: run with HOME=/root, aws would pick root's certbot
+# credentials, which have no SSM right (OPERATIONS.md §3.31).
+export AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_CONFIG_FILE=/dev/null
+
 PREFIX="${QOL_SSM_PREFIX:-/quizonline/prod}"
 REGION="${QOL_SSM_REGION:-eu-west-1}"
 OUT_DIR="${QOL_ENV_DIR:-/run/quizonline}"
 OUT_FILE="${QOL_ENV_FILE:-$OUT_DIR/.env}"
-OWNER="${QOL_ENV_OWNER:-django:www-data}"
+OWNER="${QOL_ENV_OWNER:-quizonline:quizonline}"
 
 echo "[fetch-env] prefix=$PREFIX region=$REGION out=$OUT_FILE"
 
 # Defensive: the tmpfs dir might not survive a manual cleanup, recreate.
 mkdir -p "$OUT_DIR"
 chmod 750 "$OUT_DIR"
-chown root:www-data "$OUT_DIR"
+chown root:quizonline "$OUT_DIR"
 
 TMP_FILE="$OUT_FILE.tmp"
 : > "$TMP_FILE"
@@ -56,10 +60,11 @@ OUT=$(aws ssm get-parameters-by-path \
 # refuse values containing embedded newlines because neither systemd
 # EnvironmentFile nor python-dotenv handle them cleanly without
 # explicit quoting, and well-formed app secrets shouldn't have any.
-python3 -c '
+# On stdin, never as an argument: `ps` shows arguments to every user of the box.
+printf '%s' "$OUT" | python3 -c '
 import json, sys
-prefix, out_path, payload = sys.argv[1], sys.argv[2], sys.argv[3]
-data = json.loads(payload)
+prefix, out_path = sys.argv[1], sys.argv[2]
+data = json.load(sys.stdin)
 n = 0
 with open(out_path, "a", encoding="utf-8") as f:
     for p in data.get("Parameters", []):
@@ -72,7 +77,7 @@ with open(out_path, "a", encoding="utf-8") as f:
         f.write(f"{key}={value}\n")
         n += 1
 print(f"[fetch-env] wrote {n} entries to staging file", file=sys.stderr)
-' "$PREFIX" "$TMP_FILE" "$OUT"
+' "$PREFIX" "$TMP_FILE"
 
 # Sanity-check: refuse to swap in an empty file (likely IAM regression
 # or wrong prefix). Leave the previous .env intact so downstream
@@ -83,6 +88,14 @@ if [ "$COUNT" -eq 0 ]; then
   rm -f "$TMP_FILE"
   exit 3
 fi
+
+# Paths follow the repo (deploy/box-setup.sh, nginx vhost), not SSM: written last,
+# they win over a value of the same name above (systemd and deploy.sh keep the last).
+cat >> "$TMP_FILE" <<'PATHS'
+STATIC_ROOT=/srv/quizonline/static
+MEDIA_ROOT_DIR=/srv/quizonline/media
+PRIVATE_MEDIA_ROOT_DIR=/srv/quizonline/private_media
+PATHS
 
 chown "$OWNER" "$TMP_FILE"
 chmod 640 "$TMP_FILE"

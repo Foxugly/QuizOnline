@@ -60,25 +60,16 @@ from scratch, a hotfix has to skip CI, a build has to roll back.
 Repository layout on EC2:
 
 ```
-/var/www/django_websites/QuizOnline/        ← git checkout
-├── quizonline-server/                       ← Django app
-│   └── .venv/                               ← Python venv
-├── quizonline-frontend/
-│   └── dist/quizonline-frontend/
-│       ├── browser/                         ← live bundle (served by nginx)
-│       └── browser.prev/                    ← previous bundle (rollback target)
-└── deploy/                                  ← this directory
-
-/run/quizonline/                             ← tmpfs (per-boot)
-└── .env                                     ← 640 django:www-data, written
-                                                at boot by env-fetch from
-                                                SSM /quizonline/prod/*
+/srv/quizonline/QuizOnline/          ← git checkout, quizonline:quizonline 750
+├── quizonline-server/.venv/             ← Python venv
+└── deploy/                              ← this directory
+/srv/quizonline/static, media, www/     ← the folders nginx reads (group www-data, setgid)
+/srv/quizonline/private_media/          ← certificates, only through X-Accel-Redirect
+/run/quizonline/.env                     ← 640 quizonline:quizonline, written at boot by env-fetch
 ```
 
-The env-fetch service's `ExecStart=` points straight at
-`deploy/fetch-env-from-ssm.sh` in the git checkout — no copy into
-`/usr/local/bin/`, which would need sudoers rules the django user
-doesn't have.
+The site has its own user `quizonline`, without sudo (OPERATIONS.md §3.31). What root runs is
+installed in `/usr/local/sbin` and `/etc/systemd/system` from root's own git mirror.
 
 ---
 
@@ -98,16 +89,9 @@ What happens:
    - uploads the SHA-tagged tarball to S3,
    - fires `aws ssm send-command` against the EC2 instance,
    - polls until terminal state.
-3. EC2 receives the SSM command. The sequence on the box is:
-   - `git fetch && git reset --hard origin/main`,
-   - `bash deploy/ssm-deploy.sh <SHA> <BUCKET>` which itself:
-     - runs `redeploy.sh --skip-frontend` (backend deps, migrate,
-       collectstatic, gunicorn + celery restart, health checks),
-     - downloads the bundle from S3 to a tempfile,
-     - extracts to a staging dir,
-     - atomically swaps `browser/` ← staging, keeps the old one as
-       `browser.prev/` (one-step rollback),
-     - reloads nginx.
+3. EC2 receives the SSM command. Root checks that the SHA is on `main`, installs units and
+   scripts, runs `deploy/deploy.sh` as `quizonline` (deps, migrate, collectstatic), restarts the
+   services, checks `/health/`, swaps the bundle into `/srv/quizonline/www/site`, installs nginx files.
 
 Watch the run:
 
@@ -140,24 +124,10 @@ step rebuilds at HEAD of main even if you wanted an older SHA — see
 
 Three levels, from cheapest to nuclear:
 
-### Level 1 — restore the previous frontend bundle (5 seconds)
+### Level 1 — frontend only
 
-If the latest deploy shipped a broken Angular bundle but the backend
-is fine. `ssm-deploy.sh` always preserves the previous bundle under
-`browser.prev/`:
-
-```bash
-# SSH on EC2 (or use SSM Session Manager — see below)
-sudo -u django bash -c '
-  cd /var/www/django_websites/QuizOnline/quizonline-frontend/dist/quizonline-frontend
-  rm -rf browser
-  mv browser.prev browser
-'
-sudo systemctl reload nginx
-```
-
-The window is one deploy — the next successful deploy overwrites
-`browser.prev/` with the previous live version, so don't dawdle.
+Redeploy the last good commit's bundle: see "exact bundle" in level 3. Files of the
+previous build stay in `site/` one generation, for tabs opened before the deploy.
 
 ### Level 2 — git revert + push (one full cycle)
 
@@ -194,48 +164,17 @@ build anymore for some reason), download manually:
 ```bash
 # On EC2 — fetch a historical bundle and swap it in
 SHA=<sha-from-s3-or-git>
-sudo -u django aws s3 cp s3://foxugly-deploy/builds/quizonline/$SHA.tar.gz /tmp/build.tar.gz
-sudo -u django bash -c '
-  cd /var/www/django_websites/QuizOnline/quizonline-frontend/dist/quizonline-frontend
-  rm -rf browser.staging
-  mkdir browser.staging && tar -xzf /tmp/build.tar.gz -C browser.staging
-  rm -rf browser.prev
-  mv browser browser.prev
-  mv browser.staging browser
-'
-sudo systemctl reload nginx
+sudo env AWS_SHARED_CREDENTIALS_FILE=/dev/null aws s3 cp s3://foxugly-deploy/builds/quizonline/$SHA.tar.gz - \
+  | sudo -u quizonline sh -c 'umask 027; cd /srv/quizonline/www && rm -rf site.new site.old && mkdir site.new \
+      && tar --no-same-owner --no-overwrite-dir -xzf - -C site.new && mv site site.old && mv site.new site'
 ```
 
 ---
 
 ## Upgrade the Python runtime
 
-EOL bumps (e.g. 3.12 → 3.14) — `deploy/redeploy.sh` now rebuilds the venv
-in place on its own when it is not on `/usr/bin/python3.14` (old venv kept as
-`.venv.prev`, restored on failure). `deploy/upgrade-python.sh` does the
-swap in-place on the live box. Stops the three services, backs the
-old venv up to `.venv.bak.<timestamp>`, creates a fresh venv with
-the target interpreter, reinstalls the `requirements.txt` lock, runs
-`manage.py check` + `migrate --plan` as a guard, then restarts and
-polls `/health/`. A `trap` triggers automatic rollback on any
-failure between stop and start.
-
-```bash
-# On EC2, as a sudoer:
-sudo bash deploy/upgrade-python.sh --dry-run        # preview, no mutations
-sudo bash deploy/upgrade-python.sh                  # interactive, target 3.14
-sudo bash deploy/upgrade-python.sh --version 3.15   # any minor version
-sudo bash deploy/upgrade-python.sh --yes            # skip the confirm prompt
-sudo bash deploy/upgrade-python.sh --rollback       # restore the most recent .venv.bak.*
-```
-
-Idempotent: re-running on a box already on the target version is a
-no-op. The backup is kept indefinitely — delete it manually after a
-week of uptime on the new interpreter:
-
-```bash
-sudo rm -rf /var/www/django_websites/QuizOnline/quizonline-server/.venv.bak.<timestamp>
-```
+`deploy/deploy.sh` rebuilds the venv in place when it is not on the version of its `BASE_PY`
+(old venv kept as `.venv.prev`, put back on failure): change `BASE_PY` there.
 
 When you bump prod, **also bump CI** (`.github/workflows/ci.yml`,
 the five `setup-python` blocks) so the runner matches the prod
@@ -268,11 +207,11 @@ SSM Parameter Store at `/quizonline/prod/*`. There is no persistent
 
 1. At boot, `quizonline-env-fetch.service` (oneshot, before the app
    services) invokes
-   `/var/www/django_websites/QuizOnline/deploy/fetch-env-from-ssm.sh`
-   straight from the git checkout, which calls
+   `/usr/local/sbin/quizonline-env-fetch.sh` (root-owned copy of
+   `deploy/fetch-env-from-ssm.sh`, installed by the deploy), which calls
    `aws ssm get-parameters-by-path --recursive --with-decryption`
    and writes the result to `/run/quizonline/.env` (tmpfs, mode
-   `640 django:www-data`).
+   `640 quizonline:quizonline`).
 2. gunicorn / celery / celery-beat declare `Requires=quizonline-env-fetch.service`
    and `EnvironmentFile=/run/quizonline/.env`. The `Requires=` makes
    env-fetch a startup *dependency* but **does not re-run** it on a
@@ -293,22 +232,14 @@ The data flow, end to end:
                                                       │  get-parameters-by-path --recursive --with-decryption
                                                       │  (auth: EC2 instance role foxugly-fleet-ec2 via IMDS — no keys on disk)
                                                       ▼
-                                         /run/quizonline/.env   (tmpfs, atomic write, 640 django:www-data)
+                                         /run/quizonline/.env   (tmpfs, atomic write, 640 quizonline:quizonline)
                                                       │  EnvironmentFile=
                                                       ▼
                                  gunicorn  ·  celery  ·  celery-beat
 ```
 
-> **A normal deploy does NOT re-fetch env.** `redeploy.sh` (and the
-> `git push` → CI → SSM pipeline it runs under) restart only
-> `quizonline-gunicorn` / `celery` / `celery-beat`, never
-> `quizonline-env-fetch`. Because env-fetch is `Type=oneshot` +
-> `RemainAfterExit=yes` it stays "active" after the first boot, so its
-> `Requires=` edge is already satisfied and a plain restart reuses the
-> existing `/run/quizonline/.env`. **Any change to an SSM parameter
-> therefore only takes effect after the explicit
-> `systemctl restart quizonline-env-fetch` in step 3 above** (or a
-> full reboot, which re-runs the oneshot).
+> A deploy re-reads SSM. Without a deploy, a changed parameter only takes effect after the
+> `systemctl restart quizonline-env-fetch` in step 3 above, or a reboot.
 
 Properties this gives us:
 
@@ -388,7 +319,7 @@ env-fetch, so no key lives in the repo and it refreshes itself weekly.
    `mm-prod-geoip-databases.a2649acb697e2c09b632799562c076f2.r2.cloudflarestorage.com`
 
    ```bash
-   # On EC2, from /var/www/django_websites/QuizOnline:
+   # On EC2, from /srv/quizonline/QuizOnline:
    sudo cp deploy/quizonline-geoip-fetch.service deploy/quizonline-geoip-fetch.timer /etc/systemd/system/
    sudo systemctl daemon-reload
    sudo systemctl start quizonline-geoip-fetch.service        # fetch the DB now
@@ -440,8 +371,8 @@ without changing app code.
 
 ## systemd services
 
-Unit files in [`deploy/`](.), synced into `/etc/systemd/system/` by
-`redeploy.sh` step 4 when they change.
+Unit files in [`deploy/`](.), installed into `/etc/systemd/system/` by
+root on every deploy.
 
 | Unit | Role | EnvironmentFile |
 |------|------|-----------------|
@@ -457,10 +388,8 @@ env-fetch must be in the restart command (it's a oneshot with
 `RemainAfterExit=yes`, so `Requires=` alone doesn't re-run it on a
 bare app restart).
 
-All app processes run as `User=django, Group=www-data`. Gunicorn-access
-/ gunicorn-error logs live under `/var/log/quizonline/`. Celery and
-env-fetch logs go to journald — `journalctl -u quizonline-celery`,
-`journalctl -u quizonline-env-fetch`.
+All app processes run as `quizonline`. Their logs go to journald (`journalctl -u quizonline-gunicorn`,
+`-celery`, `-env-fetch`); requests are in nginx's access log.
 
 Reverse proxy is **nginx** (the `apache.conf` template is kept for
 parity but unused on the live box). Live config lives at
@@ -555,7 +484,7 @@ Two paths:
    aws ssm start-session --target <instance-id> --region eu-west-1
    ```
 
-   Drops you in a shell as `ssm-user`. `sudo -u django bash` to act
+   Drops you in a shell as `ssm-user`. `sudo -u quizonline bash` to act
    as the app user. Audited via CloudTrail, no inbound port 22
    needed if you ever want to lock down the security group.
 
@@ -579,21 +508,8 @@ ever rebuild:
    curl -L https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscliv2.zip
    unzip -q /tmp/awscliv2.zip -d /tmp && sudo /tmp/aws/install
    ```
-3. **App user**:
-   ```bash
-   sudo useradd -m -g www-data -s /bin/bash django
-   ```
-4. **Repo + venv**:
-   ```bash
-   sudo mkdir -p /var/www/django_websites
-   sudo chown django:www-data /var/www/django_websites
-   sudo -u django git clone https://github.com/Foxugly/QuizOnline.git \
-       /var/www/django_websites/QuizOnline
-   cd /var/www/django_websites/QuizOnline/quizonline-server
-   sudo -u django /usr/bin/python3.14 -m venv .venv   # deadsnakes; system python3 is 3.12
-   sudo -u django .venv/bin/pip install --require-hashes --no-deps -r requirements.txt
-   sudo -u django .venv/bin/pip check
-   ```
+3. **App user, folders, repo, venv**: run `deploy/box-setup.sh` as root, once.
+4. *(merged with step 3)*
 5. **Seed SSM Parameter Store** from a local `.env`:
    ```bash
    # Local laptop (or wherever you have AWS creds with ssm:PutParameter):
@@ -608,28 +524,10 @@ ever rebuild:
    `MAXMIND_LICENSE_KEY` upload as `SecureString`; the rest as
    plain `String`. (The frontend `/quizonline-frontend/prod/*` keys are
    all public `String` — DSN/env/release/site-key ship in the SPA.)
-6. **systemd units** (the env-fetch + frontend-runtime-fetch units
-   run their helpers straight from the git checkout — no
-   `/usr/local/bin/` install needed):
+6. **systemd units**: the first deploy installs and starts them. Then, once:
    ```bash
-   # On EC2 (from /var/www/django_websites/QuizOnline):
-   # Least-privilege sudo grants so the `django` user (CI / redeploy.sh) can
-   # sync the 3 app unit files + restart/reload services without a password.
-   sudo install -m 0440 -o root -g root \
-       deploy/sudoers/quizonline-deploy /etc/sudoers.d/quizonline-deploy
-   sudo visudo -cf /etc/sudoers.d/quizonline-deploy   # must print "parsed OK"
-
-   sudo cp deploy/quizonline-*.service deploy/quizonline-*.timer /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now quizonline-env-fetch.service
-   # Verify the tmpfs .env was created:
-   sudo stat -c '%a %U:%G %n' /run/quizonline/.env   # expect 640 django:www-data
-   sudo systemctl enable --now quizonline-gunicorn quizonline-celery quizonline-celery-beat
-   # Scheduled DB backup is fleet-wide (foxugly-ops OPERATIONS.md §3.23): weekly
-   # pg_dump of every database to S3 + weekly EBS snapshot. Nothing to enable here.
-   sudo systemctl enable --now quizonline-frontend-runtime-fetch.service
-   # Verify the snippet was generated:
-   sudo cat /etc/nginx/snippets/quizonline-frontend-runtime.conf
+   sudo systemctl enable quizonline-env-fetch quizonline-gunicorn quizonline-celery quizonline-celery-beat
+   sudo systemctl enable --now quizonline-geoip-fetch.timer
    ```
 7. **nginx + TLS**:
    ```bash

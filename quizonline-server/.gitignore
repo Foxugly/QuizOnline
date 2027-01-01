@@ -9,3 +9,5 @@ htmlcov/
 .env_empty
 /db.fullstack.sqlite3
 staticfiles/
+/run/
+/celerybeat-schedule*

@@ -16,7 +16,7 @@ Type=oneshot
 RemainAfterExit=yes
 
 # Runs as root because it has to chmod/chown /run/quizonline/.env
-# to django:www-data afterwards. The IAM identity used for the SSM
+# to quizonline:quizonline afterwards. The IAM identity used for the SSM
 # call comes from the EC2 instance role via IMDS, not from any
 # credentials on disk.
 User=root
@@ -43,7 +43,7 @@ NoNewPrivileges=yes
 RestrictSUIDSGID=yes
 
 # §3.10: this oneshot runs as root, so its script must NOT live in the
-# django-writable tree — a compromised gunicorn (runs as django) could edit
+# app-writable tree — a compromised gunicorn (runs as quizonline) could edit
 # it and have it execute as root. It is installed root:root 0755 at
 # /usr/local/sbin/quizonline-env-fetch.sh by ROOT from the committed git blob
 # (see deploy.yml, same airtight pattern as the units). deploy/fetch-env-from-ssm.sh

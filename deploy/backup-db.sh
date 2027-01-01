@@ -14,7 +14,7 @@
 # the environment) to also push the gzip to ``s3://$S3_BUCKET/$(basename)``.
 #
 # Manual use only (e.g. before a risky migration):
-# ``sudo -u django bash deploy/backup-db.sh``. The scheduled backup is
+# ``sudo -u quizonline bash deploy/backup-db.sh``. The scheduled backup is
 # fleet-wide since 2026-10-15 (foxugly-ops OPERATIONS.md §3.23).
 
 set -euo pipefail
@@ -24,7 +24,7 @@ set -euo pipefail
 # below; this also covers the transient .sqlite3 before gzip).
 umask 077
 
-PROJECT_DIR="${PROJECT_DIR:-/var/www/django_websites/QuizOnline/quizonline-server}"
+PROJECT_DIR="${PROJECT_DIR:-/srv/quizonline/QuizOnline/quizonline-server}"
 ENV_FILE="${ENV_FILE:-${PROJECT_DIR}/.env}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/quizonline}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"

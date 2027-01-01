@@ -10,7 +10,7 @@ Requires=quizonline-env-fetch.service
 
 [Service]
 Type=oneshot
-# Runs as root to install the .mmdb owned django:www-data under GEOIP_PATH.
+# Runs as root to install the .mmdb owned by root under GEOIP_PATH.
 User=root
 
 # §3.10: this oneshot runs as root, so its script must NOT live in the

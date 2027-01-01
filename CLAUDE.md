@@ -82,9 +82,9 @@ app `quizonline-server/admin_2fa/`, ported from the fleet reference Poker_server
 - **Lost phone / locked out** (on the box, as the gunicorn unit would run it):
 
   ```bash
-  sudo systemd-run --wait --pipe --quiet --uid=django --gid=www-data \
-    -p EnvironmentFile=/run/quizonline/.env -p WorkingDirectory=/var/www/django_websites/QuizOnline/quizonline-server \
-    /var/www/django_websites/QuizOnline/quizonline-server/.venv/bin/python manage.py admin_2fa_reset <email>
+  sudo systemd-run --wait --pipe --quiet --uid=quizonline --gid=quizonline \
+    -p EnvironmentFile=/run/quizonline/.env -p WorkingDirectory=/srv/quizonline/QuizOnline/quizonline-server \
+    /srv/quizonline/QuizOnline/quizonline-server/.venv/bin/python manage.py admin_2fa_reset <email>
   ```
 
   deletes the user's devices (re-enrolment at the next admin login); `--unlock` only clears the delay.
@@ -160,13 +160,13 @@ Spec + plan:
 
 ## Deployment
 
-- AWS EC2 in **eu-west-1**, repo at `/var/www/django_websites/QuizOnline/`
-- App user `django`, group `www-data`; gunicorn binds 127.0.0.1:8000
+- AWS EC2 in **eu-west-1**, repo at `/srv/quizonline/QuizOnline/`
+- Own Unix user `quizonline`, without sudo (OPERATIONS.md §3.31): code `750`, closed to the other sites; nginx only reads `/srv/quizonline/{static,media,private_media,www}` (setgid, group `www-data`). Gunicorn binds 127.0.0.1:8000
 - Reverse proxy: **nginx** (the `deploy/apache.conf` template is kept for parity but unused)
-- **CI → Deploy pipeline** (GitHub Actions on push to `main`): assumes the `quizonline-deploy` IAM role via OIDC (no long-lived SSH key in GH Secrets), builds the Angular bundle on the runner, uploads it to S3 (`foxugly-deploy/builds/quizonline/<sha>.tar.gz`), then fires `aws ssm send-command` against the EC2 instance. On the box, `deploy/ssm-deploy.sh` runs `redeploy.sh --skip-frontend` (backend update + service restart), atomically swaps the bundle, reloads nginx, and keeps the previous bundle at `browser.prev/` for a one-step rollback
+- **CI → Deploy pipeline** (GitHub Actions on push to `main`): assumes the `quizonline-deploy` IAM role via OIDC (no long-lived SSH key in GH Secrets), builds the Angular bundle on the runner, uploads it to S3 (`foxugly-deploy/builds/quizonline/<sha>.tar.gz`), then fires `aws ssm send-command` against the EC2 instance. On the box, root installs units and nginx files from its own git mirror, runs `deploy/deploy.sh` as `quizonline`, restarts the services, then swaps the bundle into `/srv/quizonline/www/site`
 - systemd units in `deploy/`: `quizonline-gunicorn.service`, `quizonline-celery.service`, `quizonline-celery-beat.service`. Scheduled DB backup is fleet-wide (`OPERATIONS.md §3.23`, weekly to S3); `deploy/backup-db.sh` stays for manual pre-migration dumps
-- Frontend bundle served from `quizonline-frontend/dist/quizonline-frontend/browser/` (Angular `outputPath.browser` default); CSS-referenced media bundled to `bundle-media/` to avoid clashing with Django uploads at `/media/`
-- **Dependencies**: `quizonline-server/requirements.in` lists the direct deps (dev tools included); `requirements.txt` is the hash-pinned lock generated from it — `uv pip compile requirements.in --generate-hashes --universal --python-version 3.14 -o requirements.txt` (universal: Linux prod + Windows dev). Install with `pip install --require-hashes -r requirements.txt`; `redeploy.sh` installs exactly the lock (`--require-hashes --no-deps` + `pip check`). Python **3.14** (deadsnakes `/usr/bin/python3.14` on the box; system `python3` stays 3.12): `redeploy.sh` rebuilds `quizonline-server/.venv` **in place** when it is not on 3.14 (old one kept as `.venv.prev`, restored on failure). Never hand-edit the lock.
+- Frontend bundle served from `/srv/quizonline/www/site`; CSS-referenced media bundled to `bundle-media/` to avoid clashing with Django uploads at `/media/`
+- **Dependencies**: `quizonline-server/requirements.in` lists the direct deps (dev tools included); `requirements.txt` is the hash-pinned lock generated from it — `uv pip compile requirements.in --generate-hashes --universal --python-version 3.14 -o requirements.txt` (universal: Linux prod + Windows dev). Install with `pip install --require-hashes -r requirements.txt`; `deploy.sh` installs exactly the lock (`--require-hashes --no-deps` + `pip check`). Python **3.14** (deadsnakes `/usr/bin/python3.14` on the box; system `python3` stays 3.12): `deploy.sh` rebuilds `quizonline-server/.venv` **in place** when it is not on 3.14 (old one kept as `.venv.prev`, restored on failure). Never hand-edit the lock.
 - **Full operator runbook** (day-to-day deploy, manual deploy, 3-level rollback, AWS resources inventory, bootstrap a fresh EC2): **`deploy/README.md`**
 - **Per-credential rotation procedures + EBS encryption check**: **`deploy/SECRETS-ROTATION.md`**
 

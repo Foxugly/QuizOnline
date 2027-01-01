@@ -11,7 +11,7 @@
 # the single SSM reader; everything else (this script included) reads its
 # already-decrypted output at /run/quizonline/.env.
 #
-# Writes ``$GEOIP_PATH/GeoLite2-City.mmdb`` (0644 django:www-data) — the path
+# Writes ``$GEOIP_PATH/GeoLite2-City.mmdb`` (0644 root:root) — the path
 # Django's ``GeoIP2(GEOIP_PATH)`` reads in connectionlog/geoip.py.
 #
 # GRACEFUL: a missing key / failed download leaves any existing .mmdb in place
@@ -64,5 +64,5 @@ else
 fi
 
 tar -xzf "$TMP/db.tar.gz" -C "$TMP" --strip-components=1 --wildcards "*/GeoLite2-City.mmdb"
-install -m 0644 -o django -g www-data "$TMP/GeoLite2-City.mmdb" "$OUT"
+install -m 0644 -o root -g root "$TMP/GeoLite2-City.mmdb" "$OUT"
 echo "[geoip] $OUT ready ($(du -h "$OUT" | cut -f1))"

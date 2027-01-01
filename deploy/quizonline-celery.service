@@ -5,11 +5,11 @@ Requires=quizonline-env-fetch.service
 
 [Service]
 Type=simple
-User=django
-Group=www-data
-# Group www-data, not world-accessible (nginx still reads via the group).
+User=quizonline
+Group=quizonline
+# Closed to the other sites; nginx only reads the setgid public folders.
 UMask=0027
-WorkingDirectory=/var/www/django_websites/QuizOnline/quizonline-server
+WorkingDirectory=/srv/quizonline/QuizOnline/quizonline-server
 
 # Secrets come from /run/quizonline/.env (tmpfs), populated at boot
 # from AWS SSM Parameter Store. See quizonline-env-fetch.service.
@@ -19,7 +19,7 @@ Environment="PYTHONUNBUFFERED=1"
 # --pool=solo: the worker runs tasks itself, no child process. Tasks are rare (beat: 5 min to
 # daily) plus on-demand certificate PDFs and email batches, run one after the other: two prefork
 # children cost ~200 MB on a RAM-bound box (OPERATIONS.md §3.22).
-ExecStart=/var/www/django_websites/QuizOnline/quizonline-server/.venv/bin/celery \
+ExecStart=/srv/quizonline/QuizOnline/quizonline-server/.venv/bin/celery \
     -A config worker \
     -n quizonline@%H \
     -Q quizonline \
@@ -27,7 +27,7 @@ ExecStart=/var/www/django_websites/QuizOnline/quizonline-server/.venv/bin/celery
     --pool=solo
 
 # Hardening (OPERATIONS.md §3.22): no privilege escalation, private /tmp, read-only
-# system (/usr, /boot, /etc). Never ProtectSystem=strict: /var/www (media, beat schedule)
+# system (/usr, /boot, /etc). Never ProtectSystem=strict: /srv
 # must stay writable.
 NoNewPrivileges=yes
 PrivateTmp=yes

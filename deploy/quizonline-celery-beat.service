@@ -4,25 +4,25 @@ After=network.target quizonline-env-fetch.service
 Requires=quizonline-env-fetch.service
 
 [Service]
-User=django
-Group=www-data
-# Group www-data, not world-accessible (nginx still reads via the group).
+User=quizonline
+Group=quizonline
+# Closed to the other sites; nginx only reads the setgid public folders.
 UMask=0027
-WorkingDirectory=/var/www/django_websites/QuizOnline/quizonline-server
+WorkingDirectory=/srv/quizonline/QuizOnline/quizonline-server
 
 # Secrets come from /run/quizonline/.env (tmpfs), populated at boot
 # from AWS SSM Parameter Store. See quizonline-env-fetch.service.
 EnvironmentFile=/run/quizonline/.env
 Environment="PYTHONUNBUFFERED=1"
 
-ExecStart=/var/www/django_websites/QuizOnline/quizonline-server/.venv/bin/celery \
+ExecStart=/srv/quizonline/QuizOnline/quizonline-server/.venv/bin/celery \
     -A config beat \
-    --pidfile=/var/www/django_websites/QuizOnline/quizonline-server/run/celerybeat.pid \
-    --schedule=/var/www/django_websites/QuizOnline/quizonline-server/celerybeat-schedule \
+    --pidfile= \
+    --schedule=/srv/quizonline/QuizOnline/quizonline-server/celerybeat-schedule \
     --loglevel=info
 
 # Hardening (OPERATIONS.md §3.22): no privilege escalation, private /tmp, read-only
-# system (/usr, /boot, /etc). Never ProtectSystem=strict: /var/www (media, beat schedule)
+# system (/usr, /boot, /etc). Never ProtectSystem=strict: /srv
 # must stay writable.
 NoNewPrivileges=yes
 PrivateTmp=yes
