@@ -347,7 +347,8 @@ SPECTACULAR_SETTINGS = {
 }
 
 STATIC_URL = "static/"
-STATIC_ROOT = BASE_DIR / "staticfiles"
+# In production: a folder outside the code (deploy/fetch-env-from-ssm.sh).
+STATIC_ROOT = BASE_DIR / env("STATIC_ROOT", default="staticfiles")
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / env("MEDIA_ROOT_DIR")
 # Make uploaded media world-readable so nginx (running as www-data) can

@@ -5,12 +5,12 @@ Requires=quizonline-env-fetch.service
 
 [Service]
 Type=simple
-User=django
-Group=www-data
-# Files this service creates (logs, uploaded media) are group www-data and
-# not world-accessible; nginx (also www-data) still reads them via the group.
+User=quizonline
+Group=quizonline
+# Files this service creates are closed to the other sites; uploads land in a
+# setgid folder (group www-data), which nginx reads.
 UMask=0027
-WorkingDirectory=/var/www/django_websites/QuizOnline/quizonline-server
+WorkingDirectory=/srv/quizonline/QuizOnline/quizonline-server
 
 # Single source of truth: a tmpfs file written at boot by
 # quizonline-env-fetch.service from AWS SSM Parameter Store.
@@ -29,17 +29,16 @@ WorkingDirectory=/var/www/django_websites/QuizOnline/quizonline-server
 EnvironmentFile=/run/quizonline/.env
 Environment="PYTHONUNBUFFERED=1"
 
-ExecStart=/var/www/django_websites/QuizOnline/quizonline-server/.venv/bin/gunicorn \
+ExecStart=/srv/quizonline/QuizOnline/quizonline-server/.venv/bin/gunicorn \
     --workers 2 \
     --timeout 120 \
     --no-control-socket \
     --bind 127.0.0.1:8000 \
-    --access-logfile /var/log/quizonline/gunicorn-access.log \
-    --error-logfile /var/log/quizonline/gunicorn-error.log \
+    --error-logfile - \
     config.wsgi:application
 
 # Hardening (OPERATIONS.md §3.22): no privilege escalation, private /tmp, read-only
-# system (/usr, /boot, /etc). Never ProtectSystem=strict: /var/www (media, beat schedule)
+# system (/usr, /boot, /etc). Never ProtectSystem=strict: /srv
 # must stay writable.
 NoNewPrivileges=yes
 PrivateTmp=yes

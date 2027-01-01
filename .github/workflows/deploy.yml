@@ -126,53 +126,18 @@ jobs:
           #      workflow, root only ever installs commits that are on main.
           #      main is fetched with some depth so an older $SHA (queued
           #      behind a newer merge) is still found in its history.
-          #   1. chown the whole tree back to django:www-data. Runs BEFORE the
-          #      django git reset and self-heals the recurring ".git/objects …
-          #      Permission denied" failure caused by git objects left
-          #      root-owned during manual ops on the box.
-          #   2. As django, with ``umask 027``: fetch + hard-reset to
-          #      origin/main. The umask makes every file git recreates be born
-          #      640/750 (group www-data) instead of world-readable 644 — this
-          #      is what stops the per-deploy permission drift at the source
-          #      (a bare reset under the default umask 022 recreated ~1500
-          #      files as 644 every deploy). Also refreshes the origin/main
-          #      ref used by step 3.
-          #   3. As ROOT: install every systemd unit straight from the
-          #      COMMITTED git blob at $SHA — never from the
-          #      django-writable working tree. A compromised ``django`` can
-          #      therefore not place or alter a root-run unit (closes the
-          #      cp-unit → daemon-reload → restart → root-RCE escalation).
-          #      The blobs are read from ROOT'S OWN bare mirror
-          #      (/var/lib/fleet-deploy/QuizOnline.git, root:root 700), fetched
-          #      from GitHub at $SHA — never from the django-owned checkout,
-          #      whose .git (refs, config, hooks) django could rewrite to make
-          #      root install or run attacker content.
-          #   4. daemon-reload + (re)start the frontend-runtime fetch unit.
-          #   5. As ROOT: install the nginx site config (and its rate-limit
-          #      zones, deploy/nginx/quizonline-limits.conf →
-          #      /etc/nginx/conf.d/, http context) from the COMMITTED git
-          #      blob → /etc/nginx/sites-available/…, validate with ``nginx
-          #      -t``, and ONLY reload if valid — otherwise restore the prior
-          #      config and fail the deploy (the live config is never left
-          #      broken). Same airtight git-blob pattern as the units: the
-          #      served config is version-controlled and re-synced every
-          #      deploy, so manual edits on the box are reverted on the next
-          #      deploy — change deploy/nginx/quizonline.foxugly.com.conf in
-          #      the repo, not the box.
-          #   6. As django: run ssm-deploy.sh (restart app services via the
-          #      tight sudoers grant + atomic frontend bundle swap).
-          #   7. FINAL idempotent normalization (root, AFTER everything that
-          #      writes to the tree — git reset, collectstatic, bundle swap):
-          #      chown then ``chmod -R g-w,o-rwx`` so the whole tree ends at
-          #      750 dirs / 640 files, group www-data, no other-access, no
-          #      group-write. Serving-safe: django's primary group AND nginx
-          #      both run as www-data, so nginx reads bundle/static/media via
-          #      the group (verified: id django → gid=33(www-data)); nothing
-          #      relied on world-read. ``g-w,o-rwx`` preserves execute bits.
-          #      Runs as root in this SSM context — no new django sudo grant.
-          #      The chowns use -h (never follow a symlink django may have
-          #      planted) and the chmod runs AS DJANGO: root never writes
-          #      through a django-owned tree (§3.10).
+          #   1. As `quizonline`: reset the checkout to $SHA, umask 027.
+          #   2. As ROOT: install env-fetch, units, geoip and frontend-runtime
+          #      scripts from the COMMITTED git blob, read in ROOT'S OWN bare
+          #      mirror (root:root 700) — never from the app's checkout, whose
+          #      .git the app could rewrite (app → root escalation, §3.10).
+          #   3. As `quizonline`: deploy/deploy.sh (deps, migrate, collectstatic), then
+          #      root restarts the services and checks /health/ locally.
+          #   4. Root downloads the bundle and hands it on stdin to `quizonline`, which
+          #      prepares site.new beside the live site, then swaps them. cp, never
+          #      rsync: rsync loses the setgid bit, and nginx answers 403 (§3.31).
+          #   5. As ROOT: nginx files from the blob, kept only if ``nginx -t``
+          #      passes. Edits made on the box are reverted by the next deploy.
           #
           # JSON quoting is fiddly — use a tmpfile so the YAML stays
           # readable and ``aws ssm`` doesn't see escaped-double-quote
@@ -181,27 +146,38 @@ jobs:
           cat > /tmp/ssm-params.json <<EOF
           {
             "commands": [
+              "set -eu",
+              "export HOME=/root",
               "install -d -m 700 -o root -g root /var/lib/fleet-deploy",
               "[ -d $M ] || git init --quiet --bare $M",
               "git --git-dir=$M fetch --quiet --depth=1 https://github.com/Foxugly/QuizOnline.git $SHA && git --git-dir=$M cat-file -e $SHA^{commit} || exit 1",
               "git --git-dir=$M fetch --quiet --depth=200 https://github.com/Foxugly/QuizOnline.git +refs/heads/main:refs/heads/main && git --git-dir=$M merge-base --is-ancestor $SHA refs/heads/main || { echo \"Deploy refused: $SHA is not on main\" >&2; exit 1; }",
-              "chown -R -h django:www-data /var/www/django_websites/QuizOnline",
-              "sudo -u django bash -c 'umask 027; cd /var/www/django_websites/QuizOnline && git fetch --quiet && git reset --hard --quiet origin/main'",
-              "git --git-dir=$M show $SHA:deploy/quizonline-env-fetch.service > /etc/systemd/system/quizonline-env-fetch.service",
-              "git --git-dir=$M show $SHA:deploy/quizonline-frontend-runtime-fetch.service > /etc/systemd/system/quizonline-frontend-runtime-fetch.service",
-              "git --git-dir=$M show $SHA:deploy/quizonline-gunicorn.service > /etc/systemd/system/quizonline-gunicorn.service",
-              "git --git-dir=$M show $SHA:deploy/quizonline-celery.service > /etc/systemd/system/quizonline-celery.service",
-              "git --git-dir=$M show $SHA:deploy/quizonline-celery-beat.service > /etc/systemd/system/quizonline-celery-beat.service",
-              "git --git-dir=$M show $SHA:deploy/quizonline-geoip-fetch.service > /etc/systemd/system/quizonline-geoip-fetch.service",
-              "git --git-dir=$M show $SHA:deploy/fetch-env-from-ssm.sh > /usr/local/sbin/quizonline-env-fetch.sh && chmod 0755 /usr/local/sbin/quizonline-env-fetch.sh && chown root:root /usr/local/sbin/quizonline-env-fetch.sh",
-              "git --git-dir=$M show $SHA:deploy/fetch-frontend-runtime-from-ssm.sh > /usr/local/sbin/quizonline-frontend-runtime-fetch.sh && chmod 0755 /usr/local/sbin/quizonline-frontend-runtime-fetch.sh && chown root:root /usr/local/sbin/quizonline-frontend-runtime-fetch.sh",
-              "git --git-dir=$M show $SHA:deploy/fetch-geoip-from-ssm.sh > /usr/local/sbin/quizonline-geoip-fetch.sh && chmod 0755 /usr/local/sbin/quizonline-geoip-fetch.sh && chown root:root /usr/local/sbin/quizonline-geoip-fetch.sh",
+              "chown -R -h quizonline:quizonline /srv/quizonline/QuizOnline",
+              "sudo -u quizonline bash -c 'umask 027; cd /srv/quizonline/QuizOnline && git fetch --quiet origin main && git reset --hard --quiet $SHA'",
+              "git --git-dir=$M show $SHA:deploy/fetch-env-from-ssm.sh > /usr/local/sbin/quizonline-env-fetch.sh.new && chown root:root /usr/local/sbin/quizonline-env-fetch.sh.new && chmod 0755 /usr/local/sbin/quizonline-env-fetch.sh.new && mv -f /usr/local/sbin/quizonline-env-fetch.sh.new /usr/local/sbin/quizonline-env-fetch.sh",
+              "git --git-dir=$M show $SHA:deploy/fetch-frontend-runtime-from-ssm.sh > /usr/local/sbin/quizonline-frontend-runtime-fetch.sh.new && chown root:root /usr/local/sbin/quizonline-frontend-runtime-fetch.sh.new && chmod 0755 /usr/local/sbin/quizonline-frontend-runtime-fetch.sh.new && mv -f /usr/local/sbin/quizonline-frontend-runtime-fetch.sh.new /usr/local/sbin/quizonline-frontend-runtime-fetch.sh",
+              "git --git-dir=$M show $SHA:deploy/fetch-geoip-from-ssm.sh > /usr/local/sbin/quizonline-geoip-fetch.sh.new && chown root:root /usr/local/sbin/quizonline-geoip-fetch.sh.new && chmod 0755 /usr/local/sbin/quizonline-geoip-fetch.sh.new && mv -f /usr/local/sbin/quizonline-geoip-fetch.sh.new /usr/local/sbin/quizonline-geoip-fetch.sh",
+              "git --git-dir=$M show $SHA:deploy/quizonline-celery-beat.service > /etc/systemd/system/quizonline-celery-beat.service.new && chown root:root /etc/systemd/system/quizonline-celery-beat.service.new && chmod 0644 /etc/systemd/system/quizonline-celery-beat.service.new && mv -f /etc/systemd/system/quizonline-celery-beat.service.new /etc/systemd/system/quizonline-celery-beat.service",
+              "git --git-dir=$M show $SHA:deploy/quizonline-celery.service > /etc/systemd/system/quizonline-celery.service.new && chown root:root /etc/systemd/system/quizonline-celery.service.new && chmod 0644 /etc/systemd/system/quizonline-celery.service.new && mv -f /etc/systemd/system/quizonline-celery.service.new /etc/systemd/system/quizonline-celery.service",
+              "git --git-dir=$M show $SHA:deploy/quizonline-env-fetch.service > /etc/systemd/system/quizonline-env-fetch.service.new && chown root:root /etc/systemd/system/quizonline-env-fetch.service.new && chmod 0644 /etc/systemd/system/quizonline-env-fetch.service.new && mv -f /etc/systemd/system/quizonline-env-fetch.service.new /etc/systemd/system/quizonline-env-fetch.service",
+              "git --git-dir=$M show $SHA:deploy/quizonline-frontend-runtime-fetch.service > /etc/systemd/system/quizonline-frontend-runtime-fetch.service.new && chown root:root /etc/systemd/system/quizonline-frontend-runtime-fetch.service.new && chmod 0644 /etc/systemd/system/quizonline-frontend-runtime-fetch.service.new && mv -f /etc/systemd/system/quizonline-frontend-runtime-fetch.service.new /etc/systemd/system/quizonline-frontend-runtime-fetch.service",
+              "git --git-dir=$M show $SHA:deploy/quizonline-geoip-fetch.service > /etc/systemd/system/quizonline-geoip-fetch.service.new && chown root:root /etc/systemd/system/quizonline-geoip-fetch.service.new && chmod 0644 /etc/systemd/system/quizonline-geoip-fetch.service.new && mv -f /etc/systemd/system/quizonline-geoip-fetch.service.new /etc/systemd/system/quizonline-geoip-fetch.service",
+              "git --git-dir=$M show $SHA:deploy/quizonline-geoip-fetch.timer > /etc/systemd/system/quizonline-geoip-fetch.timer.new && chown root:root /etc/systemd/system/quizonline-geoip-fetch.timer.new && chmod 0644 /etc/systemd/system/quizonline-geoip-fetch.timer.new && mv -f /etc/systemd/system/quizonline-geoip-fetch.timer.new /etc/systemd/system/quizonline-geoip-fetch.timer",
+              "git --git-dir=$M show $SHA:deploy/quizonline-gunicorn.service > /etc/systemd/system/quizonline-gunicorn.service.new && chown root:root /etc/systemd/system/quizonline-gunicorn.service.new && chmod 0644 /etc/systemd/system/quizonline-gunicorn.service.new && mv -f /etc/systemd/system/quizonline-gunicorn.service.new /etc/systemd/system/quizonline-gunicorn.service",
               "systemctl daemon-reload",
+              "/usr/local/sbin/quizonline-env-fetch.sh",
+              "sudo -u quizonline bash /srv/quizonline/QuizOnline/deploy/deploy.sh $SHA",
+              "systemctl restart quizonline-gunicorn quizonline-celery quizonline-celery-beat",
+              "ok=0; for i in 1 2 3 4 5 6 7 8 9 10; do if curl -fsS -o /dev/null -H 'Host: quizonline.foxugly.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/health/; then ok=1; break; fi; sleep 2; done; [ \$ok = 1 ]",
+              "T=\$(mktemp -d)",
+              "env AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_CONFIG_FILE=/dev/null aws s3 cp --only-show-errors s3://$BUCKET/builds/quizonline/$SHA.tar.gz \$T/site.tar.gz --region eu-west-1",
+              "sudo -u quizonline sh -c 'umask 027; cd /srv/quizonline/www && rm -rf .bundle-new site.new && mkdir .bundle-new && tar --no-same-owner --no-overwrite-dir -xzf - -C .bundle-new' < \$T/site.tar.gz",
+              "sudo -u quizonline sh -c 'umask 027; cd /srv/quizonline/www && mkdir site.new && cp -r .bundle-new/. site.new/ && { [ ! -d .bundle-current ] || cp -r --update=none .bundle-current/. site.new/; }'",
+              "sudo -u quizonline sh -c 'cd /srv/quizonline/www && rm -rf site.old .bundle-current && mv .bundle-new .bundle-current && { [ ! -d site ] || mv site site.old; } && mv site.new site && rm -rf site.old'",
+              "rm -rf \$T",
               "systemctl enable --quiet quizonline-frontend-runtime-fetch.service",
               "systemctl restart quizonline-frontend-runtime-fetch.service",
-              "bash -c 'set -e; git --git-dir=$M show $SHA:deploy/nginx/quizonline-limits.conf > /etc/nginx/conf.d/quizonline-limits.conf.new; git --git-dir=$M show $SHA:deploy/nginx/quizonline.foxugly.com.conf > /etc/nginx/sites-available/quizonline.foxugly.com.new; rm -f /etc/nginx/conf.d/quizonline-limits.conf.deploybak; [ ! -e /etc/nginx/conf.d/quizonline-limits.conf ] || cp -a /etc/nginx/conf.d/quizonline-limits.conf /etc/nginx/conf.d/quizonline-limits.conf.deploybak; cp -a /etc/nginx/sites-available/quizonline.foxugly.com /etc/nginx/sites-available/quizonline.foxugly.com.deploybak; mv /etc/nginx/conf.d/quizonline-limits.conf.new /etc/nginx/conf.d/quizonline-limits.conf; mv /etc/nginx/sites-available/quizonline.foxugly.com.new /etc/nginx/sites-available/quizonline.foxugly.com; nginx -t || { mv /etc/nginx/sites-available/quizonline.foxugly.com.deploybak /etc/nginx/sites-available/quizonline.foxugly.com; if [ -e /etc/nginx/conf.d/quizonline-limits.conf.deploybak ]; then mv /etc/nginx/conf.d/quizonline-limits.conf.deploybak /etc/nginx/conf.d/quizonline-limits.conf; else rm -f /etc/nginx/conf.d/quizonline-limits.conf; fi; exit 1; }; systemctl reload nginx'",
-              "sudo -u django bash /var/www/django_websites/QuizOnline/deploy/ssm-deploy.sh $SHA $BUCKET",
-              "chown -R -h django:www-data /var/www/django_websites/QuizOnline && sudo -u django chmod -R g-w,o-rwx /var/www/django_websites/QuizOnline"
+              "bash -c 'set -e; git --git-dir=$M show $SHA:deploy/nginx/quizonline-limits.conf > /etc/nginx/conf.d/quizonline-limits.conf.new; git --git-dir=$M show $SHA:deploy/nginx/quizonline.foxugly.com.conf > /etc/nginx/sites-available/quizonline.foxugly.com.new; rm -f /etc/nginx/conf.d/quizonline-limits.conf.deploybak; [ ! -e /etc/nginx/conf.d/quizonline-limits.conf ] || cp -a /etc/nginx/conf.d/quizonline-limits.conf /etc/nginx/conf.d/quizonline-limits.conf.deploybak; cp -a /etc/nginx/sites-available/quizonline.foxugly.com /etc/nginx/sites-available/quizonline.foxugly.com.deploybak; mv /etc/nginx/conf.d/quizonline-limits.conf.new /etc/nginx/conf.d/quizonline-limits.conf; mv /etc/nginx/sites-available/quizonline.foxugly.com.new /etc/nginx/sites-available/quizonline.foxugly.com; nginx -t || { mv /etc/nginx/sites-available/quizonline.foxugly.com.deploybak /etc/nginx/sites-available/quizonline.foxugly.com; if [ -e /etc/nginx/conf.d/quizonline-limits.conf.deploybak ]; then mv /etc/nginx/conf.d/quizonline-limits.conf.deploybak /etc/nginx/conf.d/quizonline-limits.conf; else rm -f /etc/nginx/conf.d/quizonline-limits.conf; fi; exit 1; }; systemctl reload nginx'"
             ],
             "executionTimeout": ["900"]
           }

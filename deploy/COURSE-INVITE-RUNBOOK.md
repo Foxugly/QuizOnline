@@ -7,8 +7,8 @@ the common failure modes with their diagnosis + fix.
 
 > **Convention.** All commands assume you are SSH-connected to the
 > production EC2 box as a user with `sudo`. The Django app lives at
-> `/var/www/django_websites/QuizOnline/` and runs as user `django`.
-> The repo on the box is at the same path with `redeploy.sh` in place.
+> `/srv/quizonline/QuizOnline/` and runs as user `quizonline`.
+> The repo on the box is at the same path with `deploy.sh` in place.
 
 ---
 
@@ -92,14 +92,14 @@ If you must roll back the schema by hand:
 
 ```bash
 # 1. ALWAYS snapshot the DB first.
-sudo -u django /var/www/django_websites/QuizOnline/deploy/backup-db.sh
+sudo -u quizonline /srv/quizonline/QuizOnline/deploy/backup-db.sh
 # On the SQLite prod, ALSO take a literal copy for instant restore:
-sudo cp /var/www/django_websites/QuizOnline/quizonline-server/db.sqlite3 \
+sudo cp /srv/quizonline/QuizOnline/quizonline-server/db.sqlite3 \
         /var/backups/quizonline/db.sqlite3.pre-courseinvite-rollback-$(date +%Y%m%dT%H%M%S)
 
 # 2. SSH to box, activate venv.
-cd /var/www/django_websites/QuizOnline/quizonline-server
-sudo -u django bash
+cd /srv/quizonline/QuizOnline/quizonline-server
+sudo -u quizonline bash
 source ../.venv/bin/activate
 
 # 3. Stop services (no writes during the schema change).
@@ -225,8 +225,8 @@ race). If observed:
 ### Re-fire the auto-expire sweep on demand
 
 ```bash
-sudo -u django /var/www/django_websites/QuizOnline/.venv/bin/python \
-  /var/www/django_websites/QuizOnline/quizonline-server/manage.py shell -c \
+sudo -u quizonline /srv/quizonline/QuizOnline/.venv/bin/python \
+  /srv/quizonline/QuizOnline/quizonline-server/manage.py shell -c \
   'from enrollment.tasks import expire_pending_course_invites; print(expire_pending_course_invites())'
 ```
 

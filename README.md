@@ -233,7 +233,7 @@ Guide opérateur complet : [`deploy/README.md`](./deploy/README.md) (bootstrap E
 
 ## Deploy automatisé
 
-GitHub Actions sur push `main`. CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) puis Deploy ([`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml)) — assume un rôle IAM AWS via OIDC, upload le bundle Angular vers S3, déclenche `redeploy.sh` sur EC2 via SSM RunCommand. Pas de clé SSH long-durée. Secrets backend stockés dans SSM Parameter Store et chargés au boot dans un tmpfs `/run/quizonline/.env`. Détails complets dans [`deploy/README.md`](./deploy/README.md).
+GitHub Actions sur push `main`. CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) puis Deploy ([`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml)) — assume un rôle IAM AWS via OIDC, upload le bundle Angular vers S3, lance `deploy/deploy.sh` sur EC2 via SSM RunCommand. Pas de clé SSH long-durée. Secrets backend stockés dans SSM Parameter Store et chargés au boot dans un tmpfs `/run/quizonline/.env`. Détails complets dans [`deploy/README.md`](./deploy/README.md).
 
 ## Documentation complémentaire
 

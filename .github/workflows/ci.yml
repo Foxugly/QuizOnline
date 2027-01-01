@@ -133,7 +133,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install --require-hashes -r requirements.txt
 
-      # Même installation que deploy/redeploy.sh, dans un venv propre : prouve que
+      # Même installation que deploy/deploy.sh, dans un venv propre : prouve que
       # le verrou est complet (--no-deps) et cohérent (pip check).
       - name: Lock is complete
         run: |

@@ -6,7 +6,7 @@ to rotate, and the post-rotation verification.
 
 > **Convention.** All commands assume you are SSH-connected to the
 > production EC2 box as a user with `sudo`. The Django app lives at
-> `/var/www/django_websites/QuizOnline/` and runs as user `django`.
+> `/srv/quizonline/QuizOnline/` and runs as user `quizonline`.
 
 ---
 
@@ -62,7 +62,7 @@ sudo systemctl restart quizonline-env-fetch quizonline-gunicorn
 > ``/run/quizonline/.env``, and only then start gunicorn.
 
 No SSH editor session, no perms-drift to worry about (the fetch
-script writes ``0640 django:www-data`` deterministically), and
+script writes ``0640 quizonline:quizonline`` deterministically), and
 each rotation is logged in CloudTrail (`EventName =
 PutParameter`). Below, only the **provider-side** preparation
 (generate a new value, rotate at Office 365 / Azure AD / DeepL …)
@@ -151,8 +151,8 @@ sudo systemctl restart quizonline-env-fetch quizonline-gunicorn quizonline-celer
 **Verify.**
 
 ```bash
-sudo -u django bash -c '
-  cd /var/www/django_websites/QuizOnline/quizonline-server
+sudo -u quizonline bash -c '
+  cd /srv/quizonline/QuizOnline/quizonline-server
   .venv/bin/python manage.py shell -c "from django.db import connection; connection.ensure_connection(); print(\"DB OK\")"
 '
 ```
@@ -181,8 +181,8 @@ and restart `quizonline-env-fetch quizonline-gunicorn quizonline-celery`
 **Verify.**
 
 ```bash
-sudo -u django bash -c '
-  cd /var/www/django_websites/QuizOnline/quizonline-server
+sudo -u quizonline bash -c '
+  cd /srv/quizonline/QuizOnline/quizonline-server
   .venv/bin/python manage.py sendtestemail your@email.com
 '
 # expect arrival in your inbox within a minute
@@ -263,8 +263,8 @@ restart `quizonline-env-fetch quizonline-gunicorn quizonline-celery quizonline-c
 
 ```bash
 # Trigger a known error and watch it land in Sentry within a minute.
-sudo -u django bash -c '
-  cd /var/www/django_websites/QuizOnline/quizonline-server
+sudo -u quizonline bash -c '
+  cd /srv/quizonline/QuizOnline/quizonline-server
   .venv/bin/python manage.py shell -c "from sentry_sdk import capture_message; capture_message(\"rotation test\")"
 '
 ```
@@ -380,7 +380,7 @@ instance. The attacker can trigger a deploy of arbitrary frontend
 content (if they also push a malicious commit to main, or upload a
 tampered bundle and call SendCommand to install it). They cannot
 SSH in, cannot read `.env`, and cannot exfiltrate data beyond what
-the existing `ssm-deploy.sh` does.
+the existing deploy does.
 
 **Rotation = tighten the trust policy condition.**
 
@@ -432,12 +432,12 @@ If `Encrypted=false` for the root volume:
 ## Runtime .env integrity (`/run/quizonline/.env`)
 
 `quizonline-env-fetch.service` writes the runtime env file with
-deterministic perms (`0640 django:www-data`) on every boot —
+deterministic perms (`0640 quizonline:quizonline`) on every boot —
 permissions cannot drift in practice. If you ever need to inspect:
 
 ```bash
 sudo stat -c '%a %U:%G %n' /run/quizonline/.env
-# expect: 640 django:www-data /run/quizonline/.env
+# expect: 640 quizonline:quizonline /run/quizonline/.env
 
 # Re-trigger the fetch without rebooting:
 sudo systemctl restart quizonline-env-fetch.service quizonline-gunicorn
